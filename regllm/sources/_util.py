@@ -20,6 +20,12 @@ _DOCTYPE = re.compile(rb"<!DOCTYPE[^>\[]*(\[[^\]]*\])?\s*>", re.IGNORECASE)
 #: Documentation files a folder may hold that are not regulation text.
 IGNORED_NAMES = {"readme.md", "readme.txt", "readme.markdown"}
 
+PDF_HELP = (
+    "regllm does not read PDFs. Convert the file to text yourself, for example with "
+    "'pdftotext -layout FILE.pdf FILE.txt' (poppler-utils) or by saving it as text from "
+    "your PDF reader, check the result, and pass it with --path FILE.txt"
+)
+
 
 def utc_now() -> datetime:
     return datetime.now(timezone.utc)
@@ -63,12 +69,17 @@ def parse_xml(data: bytes, where: str) -> ET.Element:
 def user_files(path: str | Path, suffixes: tuple[str, ...]) -> list[Path]:
     """Files under ``path`` (a file or a directory) with one of ``suffixes``.
 
-    A file named directly is returned as given, even a README. Under a
+    A supported file named directly is returned as given, even a README. Under a
     directory, files in hidden folders (such as ``.ipynb_checkpoints``) and
     README files in any letter case are skipped, as ``regllm build DIR`` does.
     """
     root = Path(path)
     if root.is_file():
+        if root.suffix.lower() not in suffixes:
+            accepted = "/".join(suffixes)
+            if root.suffix.lower() == ".pdf":
+                raise SourceError(f"{root} is a PDF (accepted suffixes: {accepted}). {PDF_HELP}")
+            raise SourceError(f"{root}: unsupported file suffix; expected {accepted}")
         return [root]
     if not root.is_dir():
         raise SourceError(f"path not found: {root}")
