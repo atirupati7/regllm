@@ -16,6 +16,8 @@ Docs (checked 2026-12-20):
 
 from __future__ import annotations
 
+import json
+
 from regllm.export.base import (
     ExportContext,
     Target,
@@ -57,6 +59,46 @@ def _files(names: list[str]) -> str:
     return ", ".join(f"`{n}`" for n in names)
 
 
+def _trl_data_files(names: list[str]) -> str:
+    return json.dumps(
+        {
+            key: name
+            for key, name in (("train", "train.jsonl"), ("test", "eval.jsonl"))
+            if name in names
+        }
+    )
+
+
+def _trl_example(names: list[str], kind: str, config_args: str) -> str:
+    lines = ["from datasets import load_dataset"]
+    has_train = "train.jsonl" in names
+    if has_train:
+        lines.append(f"from trl import {kind}Config, {kind}Trainer")
+        if kind == "GRPO":
+            lines.append("from reward import regllm_reward")
+    lines.extend(["", f'data = load_dataset("json", data_files={_trl_data_files(names)})'])
+    if has_train:
+        lines.extend(
+            [
+                f"trainer = {kind}Trainer(",
+                '    model="Qwen/Qwen2.5-0.5B-Instruct",',
+            ]
+        )
+        if kind == "GRPO":
+            lines.append("    reward_funcs=regllm_reward,")
+        lines.append('    train_dataset=data["train"],')
+        if kind != "GRPO" and "eval.jsonl" in names:
+            lines.append('    eval_dataset=data["test"],')
+        lines.extend([f"    args={kind}Config({config_args}),", ")", "trainer.train()"])
+    snippet = "```python\n" + "\n".join(lines) + "\n```"
+    if not has_train:
+        snippet += (
+            '\n\nOnly evaluation records were exported. Use `data["test"]` for evaluation; '
+            "export `--split train` or `--split all` to get a training example."
+        )
+    return snippet
+
+
 # ------------------------------------------------------------------------ TRL
 
 
@@ -68,19 +110,7 @@ def write_trl_sft(ctx: ExportContext) -> None:
 Files: {_files(names)} — `{{"messages": [system, user, assistant]}}` per line.
 {citation_note()}
 
-```python
-from datasets import load_dataset
-from trl import SFTConfig, SFTTrainer
-
-data = load_dataset("json", data_files={{"train": "train.jsonl", "test": "eval.jsonl"}})
-trainer = SFTTrainer(
-    model="Qwen/Qwen2.5-0.5B-Instruct",
-    train_dataset=data["train"],
-    eval_dataset=data["test"],
-    args=SFTConfig(output_dir="regllm-sft", assistant_only_loss=True),
-)
-trainer.train()
-```
+{_trl_example(names, "SFT", 'output_dir="regllm-sft", assistant_only_loss=True')}
 
 {EVAL_STEP}"""
     )
@@ -104,19 +134,7 @@ Files: {_files(names)} — `{{"prompt": [...], "chosen": [assistant], "rejected"
 
 The same rows work for NeMo Customizer DPO and other `prompt`/`chosen`/`rejected` trainers.
 
-```python
-from datasets import load_dataset
-from trl import DPOConfig, DPOTrainer
-
-data = load_dataset("json", data_files={{"train": "train.jsonl", "test": "eval.jsonl"}})
-trainer = DPOTrainer(
-    model="Qwen/Qwen2.5-0.5B-Instruct",
-    train_dataset=data["train"],
-    eval_dataset=data["test"],
-    args=DPOConfig(output_dir="regllm-dpo", beta=0.1),
-)
-trainer.train()
-```
+{_trl_example(names, "DPO", 'output_dir="regllm-dpo", beta=0.1')}
 
 {EVAL_STEP}"""
     )
@@ -155,20 +173,7 @@ returns the regllm score (0 to 1) for each completion. The same reward
 function works in other trainers that call TRL-style reward functions
 (Gemma cookbook GRPO, Snowflake Cortex Training, Databricks AI Runtime jobs).
 
-```python
-from datasets import load_dataset
-from trl import GRPOConfig, GRPOTrainer
-from reward import regllm_reward
-
-data = load_dataset("json", data_files={{"train": "train.jsonl", "test": "eval.jsonl"}})
-trainer = GRPOTrainer(
-    model="Qwen/Qwen2.5-0.5B-Instruct",
-    reward_funcs=regllm_reward,
-    train_dataset=data["train"],
-    args=GRPOConfig(output_dir="regllm-grpo", max_completion_length=512),
-)
-trainer.train()
-```
+{_trl_example(names, "GRPO", 'output_dir="regllm-grpo", max_completion_length=512')}
 
 {EVAL_STEP}"""
     )

@@ -16,6 +16,8 @@ All notable changes to this project are recorded here.
 
 ### Fixed
 
+- The README written by the TRL exports loads only the files that `--split` wrote, so the snippet no longer points at a missing `eval.jsonl` or `train.jsonl` (#202).
+
 - `regllm export` refuses an output folder that is the folder holding the records, instead of writing there and suggesting the records be deleted (#203).
 - The sentence splitter no longer breaks after "U.S.C." and "C.F.R." in citations such as "15 U.S.C. Section 78o" (#181).
 - The `fetch` and `build` help now lists the `lexcore` source, and the help test asserts every source in the registry appears in the help (#183).

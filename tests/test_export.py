@@ -1,6 +1,8 @@
+import ast
 import csv
 import dataclasses
 import json
+import re
 import sys
 from pathlib import Path
 
@@ -417,3 +419,39 @@ def test_reverse_verdict_drops_the_old_punctuation(reference, rest):
 
 def test_export_has_no_heavy_imports():
     assert "pyarrow" not in sys.modules and "mlflow" not in sys.modules
+
+
+@pytest.mark.parametrize("target", ["trl-sft", "trl-dpo", "trl-grpo"])
+@pytest.mark.parametrize("split", ["train", "eval", "all"])
+def test_trl_readme_uses_only_exported_splits(target, split, records, tmp_path):
+    out, _ = run(records, target, tmp_path, split=split)
+    readme = (out / "README.md").read_text()
+    snippet = re.search(r"```python\n(.*?)```", readme, re.DOTALL).group(1)
+    tree = ast.parse(snippet)
+    loader = next(
+        node
+        for node in ast.walk(tree)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "load_dataset"
+    )
+    files = ast.literal_eval(next(arg.value for arg in loader.keywords if arg.arg == "data_files"))
+    expected = {"train": "train.jsonl", "test": "eval.jsonl"}
+    if split != "all":
+        expected = {
+            key: name
+            for key, name in expected.items()
+            if key == ("train" if split == "train" else "test")
+        }
+    assert files == expected
+    assert all((out / name).is_file() for name in files.values())
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.value, ast.Name)
+            and node.value.id == "data"
+        ):
+            assert ast.literal_eval(node.slice) in files
+    assert ("trainer.train()" in snippet) == ("train" in files)
+    if target in {"trl-sft", "trl-dpo"}:
+        assert ("eval_dataset=" in snippet) == (split == "all")
