@@ -53,16 +53,18 @@ commit that added this page.
 | `regllm fetch --source` `ecfr`, `eurlex`, `uk-legislation`, `sg-statutes`, `india-code`, `br-planalto`, `br-bcb`, `jp-egov`, `uae-cma`, `vara`, `ksa-cma` (and `regllm build` with the same flags, without `--path`) | To that source's official site only, with an honest `regllm` User-Agent, rate limits and, for Singapore, the 03:00 to 07:00 SGT window. Honours `HTTPS_PROXY`, `NO_PROXY`, `SSL_CERT_FILE` | Only when you name a network source and don't pass `--path` |
 | `regllm fetch` / `build --source` `fca`, `mas`, `sebi`, `rbi`, `ifsca`, `br-cvm`, `jp-fsa`, `jp-jlt`, `uae-federal`, `cbuae`, `dfsa`, `difc`, `adgm`, `ksa-boe` or `sama`, or any `--path` | None. Reads your files | Always |
 | `regllm build` on a local corpus (default) | None | Always. It reads local files and writes local files |
-| `regllm build --llm-model <name>` | To the model API you name, through `litellm`. Provision text is sent to that API. On import, `litellm` also fetches a model list from `raw.githubusercontent.com` unless you set `LITELLM_LOCAL_MODEL_COST_MAP=True` | Only when you pass `--llm-model` and have installed the `llm` extra |
+| `regllm build --llm-model <name>` | To the model API you name, through `litellm`. Provision text is sent to that API. See [running a local model](local-model.md). On import, `litellm` also fetches a model list from `raw.githubusercontent.com` unless you set `LITELLM_LOCAL_MODEL_COST_MAP=True` | Only when you pass `--llm-model` and have installed the `llm` extra |
 | `regllm validate`, `stats`, `export`, `eval` | None | Always |
 | Generated `lambda_grader/handler.py` | None | Runs in your AWS account |
 | Generated `lambda_grader/rlaif_handler.py` | Calls Amazon Bedrock `converse` in your account, with the model in `JUDGE_MODEL_ID` | Only if you deploy this optional variant |
 | Generated `cloud_run/main.py` | Listens for HTTP requests; makes no outbound calls | Runs in your Google Cloud project |
 | Generated `grader.json` / `grader.py`, `reward.py`, `mlflow_scorer.py` | None | Run inside the training service or your own process |
-| Tests | None. The LLM tests use a fake model, and the try-path test blocks sockets | CI and local runs |
+| Tests | No outside network. The optional local-model test uses real LiteLLM against a loopback HTTP server; other sockets remain blocked | CI and local runs |
 
 `--offline` or `REGLLM_OFFLINE=1` makes every network source refuse to
-connect, so an air-gapped run fails loudly instead of trying the network.
+connect, so an air-gapped source fails loudly instead of trying the network.
+These guards do not block model calls made with `--llm-model`; use endpoint
+configuration and network controls as described in the [local-model guide](local-model.md).
 Re-run the check below when you take a new version.
 
 ```bash

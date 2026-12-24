@@ -3,8 +3,8 @@
 Produces ``scenario`` records: the model writes a short fact pattern and a
 reference answer grounded in one provision. It needs the ``llm`` extra
 (``litellm``) and an explicit model name; nothing here runs unless a caller
-asks for it. Tests pass a fake ``completion`` function, so no network call is
-ever made in CI.
+asks for it. Unit tests inject a fake ``completion``; the optional integration
+test uses real LiteLLM against a loopback server with outside sockets blocked.
 """
 
 from __future__ import annotations

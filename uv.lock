@@ -2760,6 +2760,7 @@ pydantic-evals = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "litellm" },
     { name = "pydantic-ai-slim", marker = "python_full_version >= '3.11'" },
     { name = "pydantic-evals", marker = "python_full_version >= '3.11'" },
     { name = "pytest" },
@@ -2776,6 +2777,7 @@ provides-extras = ["llm", "pydantic-evals"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "litellm", specifier = ">=1.40" },
     { name = "pydantic-ai-slim", marker = "python_full_version >= '3.11'", specifier = ">=2.84.0,<3" },
     { name = "pydantic-evals", marker = "python_full_version >= '3.11'", specifier = ">=2.84.0,<3" },
     { name = "pytest", specifier = ">=8.0" },

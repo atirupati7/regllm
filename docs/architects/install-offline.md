@@ -13,6 +13,11 @@ a package published by us: you build everything from the source you mirrored.
 
 Checked with uv 0.12.5 and pip on Python 3.12.
 
+For optional model-generated scenarios, include the `llm` extra and follow
+[Run the scenario step on a model inside your network](local-model.md).
+That guide covers the private endpoint, LiteLLM's import-time model-list
+fetch and network isolation; `--offline` alone does not block model calls.
+
 ## 1. Wheelhouse (air-gapped)
 
 On a machine that can reach PyPI or your mirror:
