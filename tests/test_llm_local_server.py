@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import socket
 import subprocess
 import sys
 import threading
@@ -108,17 +109,13 @@ def test_real_litellm_on_loopback(tmp_path, valid_json):
     assert "outside network attempts: []" in result.stdout
 
 
-def _guarded_client(port, out):
-    import socket
-
-    # Set before the first real LiteLLM import, including any lazy imports.
-    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
-    assert "litellm" not in sys.modules
+def _install_socket_guard(port):
     attempted = []
     sendto = socket.socket.sendto
     connect = socket.socket.connect
     connect_ex = socket.socket.connect_ex
     getaddrinfo = socket.getaddrinfo
+    socketpair = socket.socketpair
 
     def check(address):
         if address != ("127.0.0.1", port):
@@ -141,10 +138,51 @@ def _guarded_client(port, out):
         check((host, service))
         return getaddrinfo(host, service, *args, **kwargs)
 
+    def loopback_socketpair(family=None, type=socket.SOCK_STREAM, proto=0):
+        # Windows asyncio uses socketpair() for wake-ups. Its stdlib fallback
+        # calls socket.connect(), which the guard would reject. Keep this one
+        # connection private to a freshly bound listener; never allow arbitrary
+        # loopback destinations through the guarded socket methods.
+        if family not in (None, socket.AF_INET) or type != socket.SOCK_STREAM or proto != 0:
+            return socketpair(family, type, proto)
+        with socket.socket(socket.AF_INET, type, proto) as listener:
+            listener.bind(("127.0.0.1", 0))
+            listener.listen()
+            client = socket.socket(socket.AF_INET, type, proto)
+            peer = None
+            try:
+                client.settimeout(5)
+                connect(client, listener.getsockname())
+                listener.settimeout(5)
+                peer, _ = listener.accept()
+                if (
+                    peer.getsockname() != client.getpeername()
+                    or client.getsockname() != peer.getpeername()
+                ):
+                    raise ConnectionError("unexpected socket-pair peer")
+                client.settimeout(None)
+                return peer, client
+            except BaseException:
+                client.close()
+                if peer is not None:
+                    peer.close()
+                raise
+
+    # Use the same TCP pair on every platform so Linux/macOS CI exercises the
+    # Windows path, including event loops created lazily by LiteLLM.
+    socket.socketpair = loopback_socketpair
     socket.socket.sendto = guarded_sendto
     socket.socket.connect = guarded_connect
     socket.socket.connect_ex = guarded_connect_ex
     socket.getaddrinfo = guarded_getaddrinfo
+    return attempted
+
+
+def _guarded_client(port, out):
+    # Install before the first real LiteLLM import, including lazy imports.
+    os.environ["LITELLM_LOCAL_MODEL_COST_MAP"] = "True"
+    assert "litellm" not in sys.modules
+    attempted = _install_socket_guard(port)
     from regllm.cli import main
 
     status = main(
@@ -163,5 +201,51 @@ def _guarded_client(port, out):
     return status
 
 
+@pytest.mark.parametrize(
+    "address", [("127.0.0.1", 1), ("::1", 1), ("192.0.2.1", 443), ("example.org", 443)]
+)
+def test_socket_guard_and_wakeup_pair(address):
+    result = subprocess.run(
+        [sys.executable, "-I", __file__, "check-guard", json.dumps(address)],
+        capture_output=True,
+        text=True,
+        timeout=15,
+    )
+    assert result.returncode == 0, result.stdout + result.stderr
+
+
+def _check_guard(address):
+    assert "litellm" not in sys.modules
+    attempted = _install_socket_guard(0)
+    # Real sockets exercise the Windows TCP fallback even on POSIX CI.
+    reader, writer = socket.socketpair()
+    with reader, writer:
+        writer.sendall(b"wake up")
+        assert reader.recv(7) == b"wake up"
+    import asyncio
+
+    loop = asyncio.new_event_loop()
+    try:
+        loop.call_soon_threadsafe(loop.stop)
+        loop.run_forever()
+    finally:
+        loop.close()
+    assert not attempted
+    with socket.socket() as sock:
+        for operation in (
+            lambda: sock.connect(address),
+            lambda: sock.connect_ex(address),
+            lambda: sock.sendto(b"blocked", address),
+            lambda: socket.getaddrinfo(*address),
+        ):
+            with pytest.raises(AssertionError, match="outside network address"):
+                operation()
+    assert len(attempted) == 4
+    assert "litellm" not in sys.modules
+
+
 if __name__ == "__main__":
-    raise SystemExit(_guarded_client(int(sys.argv[1]), sys.argv[2]))
+    if sys.argv[1] == "check-guard":
+        _check_guard(tuple(json.loads(sys.argv[2])))
+    else:
+        raise SystemExit(_guarded_client(int(sys.argv[1]), sys.argv[2]))
