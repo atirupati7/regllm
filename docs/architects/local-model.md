@@ -223,7 +223,7 @@ The container check used Docker Engine 29.5.2 on Linux arm64 in an isolated
 `b580dc116`. The probe reached the model and failed the external connection
 with `Network is unreachable`; the build reported `3 asked, 0 kept, 3 dropped
 (1 not_json, 2 truncated)`, exited 1, and wrote 18 template records that passed
-validation. Replaying the written container recipe produced three truncated
+validation. Re-running the written container recipe produced three truncated
 replies and again preserved 18 valid template records. No host ports were published. These are transport and failure
 visibility results, not model-quality benchmarks.
 
