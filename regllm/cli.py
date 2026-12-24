@@ -16,6 +16,7 @@ from regllm.evaluate import evaluate
 from regllm.export import ALIASES, TARGETS, export
 from regllm.generate.templates import ALL_TEMPLATES, TemplateConfig
 from regllm.pipeline import PROVISIONS_FILE, RECORDS_FILE, BuildConfig, build
+from regllm.records_source import JsonlRecordSource
 from regllm.schema import (
     POSITION_WARNING,
     Record,
@@ -295,6 +296,13 @@ def _parser() -> argparse.ArgumentParser:
     )
     _add_source_args(b, required=False, plugins=plugins)
     b.add_argument(
+        "--records-from",
+        type=Path,
+        metavar="DIR",
+        help="read finished records from DIR/*.jsonl instead of running generators; "
+        "check citations and provenance against the loaded corpus, then assign splits",
+    )
+    b.add_argument(
         "-o",
         "--out",
         type=Path,
@@ -458,7 +466,8 @@ def _cmd_build(args: argparse.Namespace) -> int:
         adapters.append(named)
     if not adapters:
         raise RegllmError("give at least one source directory or --source NAME")
-    result = build(adapters, config, out_dir=args.out)
+    record_source = JsonlRecordSource(args.records_from) if args.records_from is not None else None
+    result = build(adapters, config, out_dir=args.out, record_source=record_source)
     _warn_position(result.records, "built")
     splits = Counter(r.split for r in result.records)
     print(f"provisions: {len(result.provisions)}")

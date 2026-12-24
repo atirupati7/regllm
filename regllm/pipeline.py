@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING
 from regllm.checks import CheckReport, resolve_grounding_thresholds, run_checks
 from regllm.errors import EmptyOutputError, SourceError
 from regllm.generate.templates import TemplateConfig, TemplateGenerator
+from regllm.records_source import RecordSource
 from regllm.schema import (
     Provision,
     Record,
@@ -408,21 +409,42 @@ def build(
     adapters: Iterable[SourceAdapter],
     config: BuildConfig | None = None,
     out_dir: str | Path | None = None,
+    *,
+    record_source: RecordSource | None = None,
 ) -> BuildResult:
+    """Build records against a loaded corpus, then check, label and split them.
+
+    When ``record_source`` is supplied it replaces all generation, including
+    the optional model step. Imported provenance is verified, never rewritten.
+    """
     config = config or BuildConfig()
     provisions = load_provisions(adapters)
     if not provisions:
         raise EmptyOutputError("no provisions found in the given sources")
 
-    records = TemplateGenerator(config.templates).generate(provisions)
     llm_report = None
-    if config.llm_model:
-        from regllm.generate.llm import LLMGenerator
+    if record_source is not None:
+        records = list(record_source.iter_records())
+        seen: set[str] = set()
+        for record in records:
+            record.validate()
+            if record.id in seen:
+                raise SourceError(f"duplicate external record id {record.id!r}")
+            seen.add(record.id)
+            record.metadata.setdefault("origin", {"type": "external"})
+    else:
+        records = TemplateGenerator(config.templates).generate(provisions)
+        if config.llm_model:
+            from regllm.generate.llm import LLMGenerator
 
-        generator = LLMGenerator(config.llm_model, include_context=config.templates.include_context)
-        records.extend(generator.generate(provisions))
-        llm_report = generator.report
+            generator = LLMGenerator(
+                config.llm_model, include_context=config.templates.include_context
+            )
+            records.extend(generator.generate(provisions))
+            llm_report = generator.report
     if not records:
+        if record_source is not None:
+            raise EmptyOutputError("no external records found in the record source")
         raise EmptyOutputError(
             f"{len(provisions)} provision(s) loaded but no records were generated; "
             "check that the provision text contains full sentences"
@@ -430,6 +452,13 @@ def build(
 
     by_id = {p.citation: p for p in provisions}
     for r in records:
+        if record_source is not None:
+            unknown = [c for c in r.citations if c not in by_id]
+            if unknown:
+                raise SourceError(
+                    f"external record {r.id!r} cites unknown provision(s): {unknown}; "
+                    "load each cited provision in the corpus"
+                )
         cited = [by_id[c] for c in r.citations if c in by_id]
         r.metadata["position"] = strictest_position(
             by_id[c].position if c in by_id else "user-files" for c in r.citations
@@ -449,8 +478,9 @@ def build(
             llm_report.failures["checks_failed"] += rejected_scenarios
     if not report.passed:
         reasons = ", ".join(f"{k} x{v}" for k, v in report.failure_counts().most_common())
+        kind = "external" if record_source is not None else "generated"
         raise EmptyOutputError(
-            f"all {report.total} generated record(s) failed the heuristic checks ({reasons})"
+            f"all {report.total} {kind} record(s) failed the heuristic checks ({reasons})"
         )
     eval_fraction = DEFAULT_EVAL_FRACTION if config.eval_fraction is None else config.eval_fraction
     assign_splits(

@@ -37,6 +37,54 @@ as JSON Lines.
 | `metadata` | Template name and version, jurisdiction, regulator, source URLs, `position`, and `language` / `translation` when the cited provisions record them; `timestamp` when every cited provision has one (the latest, see [Splits](#splits)), plus any group fields used with `--split-by group:<field>` |
 | `schema_version` | Currently `1` |
 
+### External records
+
+Bring finished records through the build checks and split assignment with:
+
+```bash
+regllm build examples/corpus --records-from tests/fixtures/external -o out
+```
+
+`--records-from DIR` reads the immediate `*.jsonl` files in sorted filename
+order (no recursive traversal). Each nonblank line must be a Record JSON
+object in the schema above. Required fields are `id`, `task`, `messages`,
+`reference`, `citations` and `provenance`; the remaining fields have the usual
+schema defaults (`split: train`, `generator: template`, `metadata: {}`,
+`schema_version: 1`, null difficulty). IDs must be unique across all files.
+For example, substituting the actual provision hash:
+
+```json
+{"id":"review-1","task":"qa","messages":[{"role":"user","content":"What reporting requirement applies here?"}],"reference":"31 CFR 1010.311 requires reporting currency transactions over $10,000.","citations":["31 CFR 1010.311"],"provenance":{"31 CFR 1010.311":"sha256:<actual provision text hash>"},"generator":"human:reviewer","metadata":{"case_id":"case-1","timestamp":"2025-01-01"}}
+```
+
+Every cited provision must be supplied by the provision sources passed to
+`build`. An unknown citation aborts the build with the record ID and missing
+citations before output is written. Malformed records, missing input directories,
+directories without JSONL files and duplicate IDs also fail clearly. An empty
+record source fails rather than falling back to generation.
+
+External input replaces both template and optional LLM generation, even when
+`--llm-model` is set. Generator options such as `--closed-book` do not rewrite
+imported prompts. Generator labels, provenance hashes and custom metadata are
+preserved; hashes are checked against the loaded corpus and never repaired.
+The same heuristic checks and grounding thresholds apply. Failed checks go to
+`rejected.jsonl` when some records pass; if all fail, the build reports an error.
+The redistribution `position`, source `language` / `translation`, and missing
+`timestamp` are filled from the cited provisions just as for generated records.
+Input `split` values are reassigned using the chosen `--split-by` options.
+
+`metadata.origin` is reserved for import tracing and replaced with an object
+containing `type: "external"`, `source` (the input file path) and `record`
+(the one-based record index, ignoring blank lines). Other metadata is retained,
+including timestamps and group fields used for splitting.
+
+Python callers can implement `regllm.records_source.RecordSource`, whose method
+is `iter_records() -> Iterable[Record]`, and pass it as
+`build(adapters, record_source=my_source)`. The built-in implementation is
+`JsonlRecordSource(directory)`. Custom sources must supply valid, uniquely
+identified records; build adds `metadata.origin = {"type": "external"}` when
+that key is absent.
+
 ### Explicit compliance verdicts
 
 A `compliance_check` can optionally declare a vocabulary and the expected label
@@ -87,9 +135,10 @@ written by a person, so label only answers that were.
 their default. The build summary prints the thresholds used, and
 `BuildResult.report.grounding_thresholds` holds them.
 
-`regllm build` generates only `template` and `llm` records; `human` records are
-written by you and checked with `regllm validate`. Thresholds are not stored in
-the records, so pass the same flags to `validate` that you passed to `build`:
+`regllm build` generates `template` and `llm` records; externally written
+records, including `human` records, can be imported with `--records-from` or
+checked with `regllm validate`. Thresholds are not stored in the records, so
+pass the same flags to `validate` that you passed to `build`:
 
 ```bash
 regllm validate my-records.jsonl --provisions out --grounding-threshold human=0.1
